@@ -6,3 +6,9 @@ __pycache__/
 *.pyd
 crates/py/python/disturbance/*.so
 archive/20261116_EMAIL_RustGIS-Update.pdf
+
+# Working folders kept off GitHub
+05.scripts/
+05.tasks/
+scripts/
+tasks/
