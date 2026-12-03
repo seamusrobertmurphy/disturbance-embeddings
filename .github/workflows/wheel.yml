@@ -1,4 +1,4 @@
-# Builds the Python module, `disturbance`, for ArcGIS Pro on Windows, and
+# Builds the Python module, `tuvsud`, for ArcGIS Pro on Windows, and
 # for Linux, on every push that touches the Rust, and attaches both to a
 # release when a tag such as v0.1.0 is pushed. One wheel per platform
 # serves every Python from 3.9 on.
@@ -41,7 +41,7 @@ jobs:
         run: |
           python -m pip install numpy
           python -m pip install --no-deps --target unpacked dist/*.whl
-          cd unpacked && python -c "import disturbance as dc; print('disturbance', dc.__version__)"
+          cd unpacked && python -c "import tuvsud as dc; print('tuvsud', dc.__version__)"
       - uses: actions/upload-artifact@v4
         with:
           name: wheel-${{ matrix.os }}

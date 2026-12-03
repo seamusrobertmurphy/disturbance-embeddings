@@ -1,6 +1,6 @@
-//! disturbance-core as a Python module, `disturbance._core`.
+//! disturbance-core as a Python module, `tuvsud._core`.
 //!
-//! The Python package in `python/disturbance` wraps this in the calls a
+//! The Python package in `python/tuvsud` wraps this in the calls a
 //! notebook makes. Everything crosses as JSON text or as raw bytes, which
 //! the package turns into numpy arrays, so this side needs no numpy.
 //!
@@ -25,7 +25,7 @@ fn runtime_error(e: impl ToString) -> PyErr {
 }
 
 /// One finished check.
-#[pyclass(module = "disturbance._core")]
+#[pyclass(module = "tuvsud._core")]
 struct Run {
     result: RunResult,
     analysis: Analysis,

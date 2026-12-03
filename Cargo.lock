@@ -122,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "disturbance-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "disturbance-core",
  "futures",
@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "disturbance-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures",
  "miniz_oxide 0.9.1",
@@ -147,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "disturbance-py"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "disturbance-core",
  "pyo3",
@@ -158,7 +158,7 @@ dependencies = [
 
 [[package]]
 name = "disturbance-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "console_error_panic_hook",
  "disturbance-core",

@@ -92,10 +92,10 @@ The radar check also matched the checker on a 1,600 ha square near Cochrane, Ont
 
 ## In a notebook
 
-The same check is a Python module, `disturbance`, for Jupyter notebooks in ArcGIS Pro or QGIS, in place of the Earth Engine API. It runs on the computer the notebook runs on and needs no account.
+The same check is the TUV-SUD Engine, a Python module named `tuvsud`, for Jupyter notebooks in ArcGIS Pro or QGIS, in place of the Earth Engine API. It runs on the computer the notebook runs on and needs no account.
 
 ```python
-import disturbance as dc
+import tuvsud as dc
 
 run = dc.check("Project_Boundary.shp", pre=("2024-08-01", "2024-09-01"), post=("2025-08-01", "2025-09-01"), label="RP1")
 run.add_to_map()        # ArcGIS Pro: classes, changes and true colour in the active map
@@ -105,7 +105,7 @@ run.save("outputs")     # GeoTIFFs on the UTM grid, flagged-patches.csv, run-rec
 
 `run.deltas`, `run.classes` and `run.backdrops` hold the arrays, with `run.epsg` and `run.transform` to place them. `run.reclassify(...)` draws the classes again at new breaks without downloading anything. A shapefile or feature class needs ArcGIS Pro to read it; elsewhere, give a GeoJSON file or a box.
 
-The Build the Python module workflow builds one wheel for Windows and one for Linux on every push, each serving Python 3.9 and later. A wheel is a zip file. Unzipped into a folder that the notebook adds to `sys.path`, it needs no installing, so it can sit in a shared OneDrive folder. Version 0.1.0's two wheels are on its [release page](https://github.com/seamusrobertmurphy/disturbance-rust/releases/tag/v0.1.0). Pushing a newer tag, such as `v0.1.1`, attaches that version's wheels to a release of its own.
+The Build the Python module workflow builds one wheel for Windows and one for Linux on every push, each serving Python 3.9 and later. A wheel is a zip file. Unzipped into a folder that the notebook adds to `sys.path`, it needs no installing, so it can sit in a shared OneDrive folder. Version 0.2.0's two wheels are on its [release page](https://github.com/seamusrobertmurphy/disturbance-rust/releases/tag/v0.2.0). Versions up to 0.1.0 named the module `disturbance`. Pushing a newer tag, such as `v0.2.1`, attaches that version's wheels to a release of its own.
 
 The terminal program also writes the GeoTIFFs beside its PNGs.
 

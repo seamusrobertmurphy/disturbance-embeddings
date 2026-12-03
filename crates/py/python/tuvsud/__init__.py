@@ -6,7 +6,7 @@ or Sentinel-1 scenes in a public catalogue, reads only the pixels inside
 the boundary's box, and composites, differences and classifies them here.
 No account and no sign-in.
 
-    import disturbance as dc
+    import tuvsud as dc
 
     run = dc.check("Project_Boundary.shp",
                    pre=("2024-08-01", "2024-09-01"),
@@ -194,7 +194,7 @@ class Run:
         self.patches = list(self.record["patches"])
 
     def __repr__(self):
-        return "<disturbance.Run {} EPSG:{} {}x{} px, {} patches>".format(
+        return "<tuvsud.Run {} EPSG:{} {}x{} px, {} patches>".format(
             self.label, self.epsg, self.shape[1], self.shape[0], len(self.patches))
 
     def reclassify(self, breaks, normalise=None):
