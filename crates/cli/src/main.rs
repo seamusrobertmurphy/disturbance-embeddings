@@ -1,6 +1,6 @@
 //! `disturbance`, the terminal front end to disturbance-core.
 //!
-//! Two commands.
+//! Three commands.
 //!
 //! `run` does the whole check on a boundary file or a test square and writes
 //! the map layers as PNG, the flagged patches as CSV and everything else as
@@ -14,6 +14,13 @@
 //! are downloaded.
 //!
 //!   cargo run --release -p disturbance-cli -- bytes --ha 25600
+//!
+//! `embed` scores how far each 10 m pixel's AlphaEarth year summary moved
+//! between two years, 1 minus cosine similarity, and writes it as a float
+//! GeoTIFF. It reads the per-zone file index in `site/aef/` unless
+//! `--aef-index` names another folder.
+//!
+//!   cargo run --release -p disturbance-cli -- embed --geojson boundary.geojson --years 2018/2024 --out results
 //!
 //! Rust notes for this file.
 //! `async fn` and `.await` work as in Python's asyncio: a download is started,
@@ -57,13 +64,15 @@ struct Args {
     pre: (String, String),
     post: (String, String),
     max_cloud: f64,
+    years: (u16, u16),
+    aef_index: String,
 }
 
 fn usage() -> ! {
     eprintln!(
-        "usage: disturbance run|bytes [--host earth-search|planetary-computer|both] [--geojson FILE] [--ha 1600] \
+        "usage: disturbance run|bytes|embed [--host earth-search|planetary-computer|both] [--geojson FILE] [--ha 1600] \
          [--lat 44.0] [--lon -122.5] [--pre 2024-08-01/2024-09-01] [--post 2025-08-01/2025-09-01] [--max-cloud 30] \
-         [--no-shift] [--coarse] [--sensor optical|radar] [--out FOLDER]"
+         [--no-shift] [--coarse] [--sensor optical|radar] [--years 2018/2024] [--aef-index FOLDER] [--out FOLDER]"
     );
     std::process::exit(2)
 }
@@ -83,10 +92,13 @@ fn parse_args() -> Args {
         pre: ("2024-08-01".into(), "2024-09-01".into()),
         post: ("2025-08-01".into(), "2025-09-01".into()),
         max_cloud: 30.0,
+        years: (2018, 2024),
+        aef_index: "site/aef".into(),
     };
     let raw: Vec<String> = std::env::args().skip(1).collect();
     args.command = match raw.first().map(String::as_str) {
         Some("bytes") => "bytes".into(),
+        Some("embed") => "embed".into(),
         Some("run") => {
             args.hosts = vec![Host::EarthSearch];
             "run".into()
@@ -135,6 +147,11 @@ fn parse_args() -> Args {
             "--post" => args.post = window(&value),
             "--geojson" => args.geojson = Some(value.clone()),
             "--out" => args.out = Some(value.clone()),
+            "--aef-index" => args.aef_index = value.clone(),
+            "--years" => {
+                let (a, b) = window(&value);
+                args.years = (a.parse().unwrap_or_else(|_| usage()), b.parse().unwrap_or_else(|_| usage()));
+            }
             _ => usage(),
         }
         i += 2;
@@ -431,6 +448,56 @@ async fn run_check(client: &reqwest::Client, host: Host, args: &Args) -> Result<
     Ok(())
 }
 
+/// The embedding change between two years, with a GeoTIFF written to
+/// `--out` if given.
+async fn run_embed(client: &reqwest::Client, args: &Args) -> Result<(), String> {
+    use disturbance_core::{embeddings, rasterize};
+    let started = Instant::now();
+    let geometry: Option<serde_json::Value> = match &args.geojson {
+        Some(path) => {
+            let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+            Some(serde_json::from_str(&text).map_err(|e| format!("{path} is not GeoJSON: {e}"))?)
+        }
+        None => None,
+    };
+    let bounds = match &geometry {
+        Some(g) => rasterize::bounds_of(g).ok_or("the boundary holds no polygon")?,
+        None => square(args.lat, args.lon, args.ha),
+    };
+    let epsg = grid::utm_epsg_for_lon_lat((bounds[0] + bounds[2]) / 2.0, (bounds[1] + bounds[3]) / 2.0);
+    let target = grid::grid_for_bounds(epsg, bounds, embeddings::RESOLUTION)?;
+    let inside = match &geometry {
+        Some(g) => rasterize::rasterize_aoi(g, &target)?,
+        None => None,
+    };
+    let index_path = format!("{}/{}.csv", args.aef_index, embeddings::zone_name(epsg));
+    let index_text = std::fs::read_to_string(&index_path).map_err(|e| format!("{index_path}: {e}"))?;
+    let index = embeddings::parse_index(&index_text)?;
+    let traffic = Traffic::default();
+    let (a, b) = args.years;
+    let result = embeddings::change(client, &index, a, b, &target, inside.as_deref(), &traffic).await?;
+
+    println!("AlphaEarth embeddings {a} to {b}, EPSG:{epsg} grid {} x {} px at 10 m", target.width, target.height);
+    println!(
+        "  {:.2} s, {} files, {} requests, {} MB",
+        started.elapsed().as_secs_f64(),
+        result.files,
+        result.requests,
+        mb(result.bytes)
+    );
+    match embeddings::summary(&result.change) {
+        Some((n, [p50, p90, p99])) => println!("  {n} pixels scored; 1 - cosine similarity median {p50:.4}, 90th {p90:.4}, 99th {p99:.4}"),
+        None => println!("  no pixel scored"),
+    }
+    if let Some(out) = &args.out {
+        std::fs::create_dir_all(out).map_err(|e| format!("{out}: {e}"))?;
+        let name = format!("{out}/embedding-change-{a}-{b}.tif");
+        std::fs::write(&name, disturbance_core::geotiff::float_band(&target, &result.change)).map_err(|e| e.to_string())?;
+        println!("  wrote {name}");
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() {
     let args = parse_args();
@@ -438,6 +505,13 @@ async fn main() {
         .user_agent("disturbance-rust/0.1")
         .build()
         .expect("HTTP client");
+    if args.command == "embed" {
+        if let Err(e) = run_embed(&client, &args).await {
+            eprintln!("embed: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     for &host in &args.hosts {
         let outcome = if args.command == "run" {
             run_check(&client, host, &args).await
