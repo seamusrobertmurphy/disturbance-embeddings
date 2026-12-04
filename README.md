@@ -7,7 +7,7 @@ Open <https://seamusrobertmurphy.github.io/disturbance-rust/> in Chrome, Edge, F
 ## Using it
 
 1. Choose the imagery. Sentinel-2 optical is the SOP's check. Sentinel-1 radar sees through cloud and snow, so it suits a harvest made in winter on frozen ground.
-2. Give the project boundary. Draw a rectangle or a polygon, upload a GeoJSON, KML or zipped shapefile, or pick a parcel from the statewide parcel maps of 21 states.
+2. Give the project boundary. Draw a rectangle or a polygon, use the current map view, upload a GeoJSON, KML or zipped shapefile, or pick a parcel from the statewide parcel maps of 21 states.
 3. Pick the date windows. The SOP uses 1 August to 1 September of each year. For radar, put both windows in the same part of winter, such as 5 December to 4 February. Add a reporting period to check several at once.
 4. Check the thresholds. They start at the SOP's values. Moving one marks the index as adjusted and asks for a reason, which goes into the run record.
 5. Load any site data. Streamside management zones, plot points and the developer's reported harvest are optional, and are drawn over the results.

@@ -120,14 +120,14 @@ map.pm.setGlobalOptions({ pathOptions: { color: "#ffd400", weight: 2, fillOpacit
 let aoiLayer = null;
 const BOUNDARY_STYLE = { color: "#00e5ff", weight: 2, fill: false, pane: "boundary" };
 
-function setAoi(next, layer, label) {
+function setAoi(next, layer, label, { fit = true } = {}) {
   if (aoiLayer) map.removeLayer(aoiLayer);
   state.aoi = next;
   state.aoiLabel = label;
   aoiLayer = layer;
   if (layer) {
     layer.addTo(map);
-    map.fitBounds(layer.getBounds(), { padding: [20, 20] });
+    if (fit) map.fitBounds(layer.getBounds(), { padding: [20, 20] });
     const c = layer.getBounds().getCenter();
     state.focus = { lat: c.lat, lon: c.lng };
     wayback?.setFocus(c.lat, c.lng);
@@ -154,6 +154,14 @@ map.on("pm:create", (event) => {
 });
 
 $("draw-rect").onclick = () => map.pm.enableDraw("Rectangle");
+// The checker's "Use current map view": the box the map shows now, rounded
+// to five decimals, about a metre. The map is left where it is.
+$("use-view").onclick = () => {
+  const v = map.getBounds();
+  const bbox = [v.getWest(), v.getSouth(), v.getEast(), v.getNorth()].map((x) => Number(x.toFixed(5)));
+  const b = L.latLngBounds([bbox[1], bbox[0]], [bbox[3], bbox[2]]);
+  setAoi({ kind: "rectangle", bbox }, L.rectangle(b, BOUNDARY_STYLE), `Map view used: ${bbox[0]}, ${bbox[1]} to ${bbox[2]}, ${bbox[3]}.`, { fit: false });
+};
 $("draw-poly").onclick = () => map.pm.enableDraw("Polygon", { finishOn: "dblclick" });
 $("upload").onclick = () => $("file").click();
 
