@@ -60,6 +60,9 @@ pub struct Level {
     pub sample_format: u16,
     pub compression: u16,
     pub predictor: u16,
+    /// Bands in the file, TIFF tag 277. 1 for every Sentinel file; 64 for the
+    /// AlphaEarth embeddings, stored one band after another (tag 284 = 2).
+    pub bands: u16,
     pub tile_offsets: Vec<u64>,
     pub tile_byte_counts: Vec<u64>,
 }
@@ -68,6 +71,17 @@ impl Level {
     pub fn tiles_across(&self) -> u32 {
         self.width.div_ceil(self.tile_width)
     }
+
+    /// Tiles in one band: the whole image's tiles when bands are stored one
+    /// after another.
+    pub fn tiles_per_band(&self) -> usize {
+        (self.tiles_across() * self.height.div_ceil(self.tile_height)) as usize
+    }
+
+    /// Position in the tile lists of one tile of one band.
+    pub fn band_tile(&self, band: usize, tile: usize) -> usize {
+        band * self.tiles_per_band() + tile
+    }
 }
 
 /// The parts of a COG header this project uses.
@@ -75,9 +89,13 @@ impl Level {
 pub struct Cog {
     pub url: String,
     pub little_endian: bool,
-    /// Upper left corner of the image in metres.
+    /// Corner of the image's first row and column in metres: the upper left
+    /// corner, or the lower left one when `rows_run_north` is true.
     pub origin_x: f64,
     pub origin_y: f64,
+    /// True when the first row is the southern edge, as in the AlphaEarth
+    /// files, whose README calls them "bottom-up". False for Sentinel files.
+    pub rows_run_north: bool,
     /// Index 0 is the full image; the rest are overviews.
     pub levels: Vec<Level>,
 }
@@ -157,7 +175,7 @@ fn entry_values(b: &Bytes, field_type: u16, count: u64, value_at: u64, inline: u
 }
 
 /// Tags read from each image directory.
-const WANTED: [u16; 14] = [254, 256, 257, 258, 259, 277, 317, 322, 323, 324, 325, 339, 33550, 33922];
+const WANTED: [u16; 16] = [254, 256, 257, 258, 259, 277, 284, 317, 322, 323, 324, 325, 339, 33550, 33922, 34264];
 
 fn parse_header(url: &str, data: &[u8]) -> Result<Cog, ParseError> {
     let little = match data.get(0..2) {
@@ -205,13 +223,18 @@ fn parse_header(url: &str, data: &[u8]) -> Result<Cog, ParseError> {
     let bad = |what: &str| ParseError::Bad(format!("{url}: {what}"));
     let first = directories.first().ok_or_else(|| bad("no image in file"))?;
     let one = |tags: &HashMap<u16, Vec<f64>>, tag: u16| tags.get(&tag).and_then(|v| v.first().copied());
-    let scale = first.get(&33550).ok_or_else(|| bad("no pixel scale"))?.clone();
-    let tie = first.get(&33922).ok_or_else(|| bad("no tie point"))?.clone();
-    if scale.len() < 2 || tie.len() < 6 {
-        return Err(bad("incomplete georeferencing"));
-    }
+    // Georeferencing comes as a pixel size and a tie point (Sentinel), or as
+    // a transformation matrix (AlphaEarth). A positive northward pixel size
+    // in the matrix means the first row is the southern edge.
+    let (origin_x, origin_y, pixel_x, rows_run_north) = match (first.get(&33550), first.get(&33922), first.get(&34264)) {
+        (Some(scale), Some(tie), _) if scale.len() >= 2 && tie.len() >= 6 => {
+            (tie[3] - tie[0] * scale[0], tie[4] + tie[1] * scale[1], scale[0], false)
+        }
+        (_, _, Some(m)) if m.len() >= 8 => (m[3], m[7], m[0], m[5] > 0.0),
+        _ => return Err(bad("incomplete georeferencing")),
+    };
     let width0 = one(first, 256).ok_or_else(|| bad("no width"))?;
-    let extent_x = scale[0] * width0;
+    let extent_x = pixel_x * width0;
 
     let mut levels = Vec::new();
     for (i, tags) in directories.iter().enumerate() {
@@ -220,8 +243,11 @@ fn parse_header(url: &str, data: &[u8]) -> Result<Cog, ParseError> {
         if i > 0 && !reduced {
             continue;
         }
-        if one(tags, 277).unwrap_or(1.0) != 1.0 {
-            return Err(bad("more than one band per file"));
+        // Several bands are read only when each is stored whole, one after
+        // another (planar configuration 2); interleaved pixels are refused.
+        let bands = one(tags, 277).unwrap_or(1.0) as u16;
+        if bands != 1 && one(tags, 284).unwrap_or(1.0) != 2.0 {
+            return Err(bad("more than one band per file, interleaved"));
         }
         let (Some(w), Some(h), Some(tw), Some(th), Some(offsets), Some(counts)) = (
             one(tags, 256),
@@ -243,6 +269,7 @@ fn parse_header(url: &str, data: &[u8]) -> Result<Cog, ParseError> {
             sample_format: one(tags, 339).unwrap_or(1.0) as u16,
             compression: one(tags, 259).unwrap_or(1.0) as u16,
             predictor: one(tags, 317).unwrap_or(1.0) as u16,
+            bands,
             tile_offsets: offsets.iter().map(|&v| v as u64).collect(),
             tile_byte_counts: counts.iter().map(|&v| v as u64).collect(),
         });
@@ -250,8 +277,9 @@ fn parse_header(url: &str, data: &[u8]) -> Result<Cog, ParseError> {
     Ok(Cog {
         url: url.to_string(),
         little_endian: little,
-        origin_x: tie[3] - tie[0] * scale[0],
-        origin_y: tie[4] + tie[1] * scale[1],
+        origin_x,
+        origin_y,
+        rows_run_north,
         levels,
     })
 }
@@ -464,6 +492,38 @@ pub async fn fetch_tiles(
     Ok(out)
 }
 
+/// A tile's bytes as stored before compression: none (1), deflate (8 and
+/// 32946, the Sentinel files) or Zstandard (50000, the AlphaEarth files).
+fn decompress(cog: &Cog, level: usize, compressed: &[u8]) -> Result<Vec<u8>, String> {
+    let fail = |e: String| format!("{}: a tile would not decompress ({e})", short(&cog.url));
+    match cog.levels[level].compression {
+        1 => Ok(compressed.to_vec()),
+        8 | 32946 => miniz_oxide::inflate::decompress_to_vec_zlib(compressed).map_err(|e| fail(format!("{e:?}"))),
+        50000 => {
+            use std::io::Read;
+            let mut out = Vec::new();
+            ruzstd::decoding::StreamingDecoder::new(compressed)
+                .map_err(|e| fail(e.to_string()))?
+                .read_to_end(&mut out)
+                .map_err(|e| fail(e.to_string()))?;
+            Ok(out)
+        }
+        other => Err(format!("{}: compression {other} is not supported", short(&cog.url))),
+    }
+}
+
+/// Decompress one tile of signed 8-bit samples, as the AlphaEarth
+/// embeddings store them, one value per pixel.
+pub fn decode_tile_i8(cog: &Cog, level: usize, compressed: &[u8]) -> Result<Vec<i8>, String> {
+    let l = &cog.levels[level];
+    if l.bits_per_sample != 8 || l.sample_format != 2 || l.predictor != 1 {
+        return Err(format!("{}: not plain signed 8-bit samples", short(&cog.url)));
+    }
+    let mut raw = decompress(cog, level, compressed)?;
+    raw.resize((l.tile_width * l.tile_height) as usize, 0);
+    Ok(raw.into_iter().map(|b| b as i8).collect())
+}
+
 /// Decompress one tile into whole numbers, one per pixel.
 ///
 /// Handles what Sentinel-2 files on both hosts use: deflate compression,
@@ -471,12 +531,7 @@ pub async fn fetch_tiles(
 /// (Planetary Computer).
 pub fn decode_tile(cog: &Cog, level: usize, compressed: &[u8]) -> Result<Vec<u16>, String> {
     let l = &cog.levels[level];
-    let raw = match l.compression {
-        1 => compressed.to_vec(),
-        8 | 32946 => miniz_oxide::inflate::decompress_to_vec_zlib(compressed)
-            .map_err(|e| format!("{}: a tile would not decompress ({e:?})", short(&cog.url)))?,
-        other => return Err(format!("{}: compression {other} is not supported", short(&cog.url))),
-    };
+    let raw = decompress(cog, level, compressed)?;
     let (w, h) = (l.tile_width as usize, l.tile_height as usize);
     let bits = l.bits_per_sample as usize;
     let mut out = vec![0u16; w * h];
@@ -545,12 +600,7 @@ pub fn decode_tile_f32(cog: &Cog, level: usize, compressed: &[u8]) -> Result<Vec
     if l.bits_per_sample != 32 {
         return Err(format!("{}: {}-bit floating point is not supported", short(&cog.url), l.bits_per_sample));
     }
-    let mut raw = match l.compression {
-        1 => compressed.to_vec(),
-        8 | 32946 => miniz_oxide::inflate::decompress_to_vec_zlib(compressed)
-            .map_err(|e| format!("{}: a tile would not decompress ({e:?})", short(&cog.url)))?,
-        other => return Err(format!("{}: compression {other} is not supported", short(&cog.url))),
-    };
+    let mut raw = decompress(cog, level, compressed)?;
     let (w, h) = (l.tile_width as usize, l.tile_height as usize);
     raw.resize(w * h * 4, 0);
     match l.predictor {

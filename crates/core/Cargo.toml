@@ -19,3 +19,6 @@ miniz_oxide = "0.9"
 png = "0.18"
 # A clock that works in the browser too.
 web-time = "1"
+# Zstandard, for the AlphaEarth embedding tiles. Pure Rust, so it runs in
+# the browser too.
+ruzstd = "0.9.1"
