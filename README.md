@@ -64,6 +64,20 @@ The radar check finds every Sentinel-1 scene over the boundary in each window. I
 
 The radar thresholds come from the checker's own test against 878 clearcut blocks reported near Cochrane, Ontario. At the Low threshold, 43.9 per cent of test points inside those clearcuts were flagged, and 3.8 per cent of points away from any harvest. Radar therefore misses more than half of clearcut pixels and flags some uncut ground, so check a radar patch against the optical layers and the pictures before reporting it.
 
+## Embedding change
+
+This branch adds a second line of evidence beside the index deltas, from Google's AlphaEarth Foundations satellite embeddings. An embedding is a list of 64 numbers that summarises one pixel's whole year of satellite observations, so pixels that behaved alike over a year get similar lists. The tool compares each 10 m pixel's list for two years and scores how far it moved, as 1 minus the cosine similarity of the two lists. A score of 0 means the year summary did not move, and scores rise towards 2 as it reverses.
+
+The score has no SOP thresholds, and the layers are yearly, so it cannot be read against an August to September window. Use it to confirm or question a patch the index deltas flagged, not to flag patches itself. Layers exist for 2017 to 2025, published on [Source Cooperative](https://source.coop/tge-labs/aef) under CC-BY 4.0, so a report using them credits Google and Google DeepMind.
+
+On a 1,600 ha square near Comox, British Columbia, comparing 2018 with 2024, the terminal took 13.4 s and downloaded 168 MB, because every pixel needs all 64 numbers from both years. Each score matched one computed separately with GDAL to within 0.0000005.
+
+```sh
+cargo run --release -p disturbance-cli -- embed --geojson boundary.geojson --years 2018/2024 --out results
+```
+
+The files for each place and year are found through a small index per UTM zone in `site/aef/`, which `site/aef/build-index.sh` rebuilds from the publisher's own index.
+
 ## Image sources
 
 The images come from two public catalogues that answer a browser with no account. Both use STAC, the common standard for searching satellite image collections.
