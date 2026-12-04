@@ -78,3 +78,54 @@ pub fn reclassify(key: String, breaks: String, normalise: bool) -> Result<JsValu
 pub fn forget_all() {
     KEPT.with(|kept| kept.borrow_mut().clear());
 }
+
+/// The AlphaEarth embedding change between two years. `aoi` is the boundary
+/// as JSON, in the shape of `Aoi`; `index_base` is the address of the folder
+/// of per-zone index files, ending in a slash. Replies `{json, png, tif}`:
+/// a summary, the map image and a float GeoTIFF on the UTM grid.
+#[wasm_bindgen]
+pub async fn embedding_change(aoi: String, year_a: u16, year_b: u16, index_base: String, progress: Function) -> Result<JsValue, JsValue> {
+    use disturbance_core::{cog::Traffic, embeddings, geotiff, run::Aoi};
+    console_error_panic_hook::set_once();
+    let aoi: Aoi = serde_json::from_str(&aoi).map_err(|e| js_error(format!("Boundary not understood: {e}")))?;
+    let report = |message: &str, fraction: f64| {
+        let _ = progress.call2(&JsValue::NULL, &JsValue::from_str(message), &JsValue::from_f64(fraction));
+    };
+    let (grid, inside) = embeddings::grid_for_aoi(&aoi).map_err(js_error)?;
+    let zone = embeddings::zone_name(grid.epsg);
+    report(&format!("Reading the file index for UTM zone {zone}"), 0.0);
+    let client = reqwest::Client::new();
+    let index_text = client
+        .get(format!("{index_base}{zone}.csv"))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| js_error(format!("No embedding index for UTM zone {zone}: {e}")))?
+        .text()
+        .await
+        .map_err(|e| js_error(e.to_string()))?;
+    let index = embeddings::parse_index(&index_text).map_err(js_error)?;
+    let traffic = Traffic::default();
+    let result = embeddings::change(&client, &index, year_a, year_b, &grid, inside.as_deref(), &traffic, &report)
+        .await
+        .map_err(js_error)?;
+    let layer = embeddings::layer(&grid, &result.change, year_a, year_b).map_err(js_error)?;
+    let summary = embeddings::summary(&result.change);
+    let json = serde_json::json!({
+        "year_a": year_a,
+        "year_b": year_b,
+        "epsg": grid.epsg,
+        "width": grid.width,
+        "height": grid.height,
+        "files": result.files,
+        "requests": result.requests,
+        "bytes": result.bytes,
+        "pixels": summary.map(|s| s.0).unwrap_or(0),
+        "percentiles": summary.map(|s| s.1.to_vec()).unwrap_or_default(),
+        "layer": { "key": layer.key, "name": layer.name, "bounds": layer.bounds },
+    });
+    let out = reply(json.to_string(), std::slice::from_ref(&layer))?;
+    let tif = geotiff::float_band(&grid, &result.change);
+    Reflect::set(&out, &"tif".into(), &Uint8Array::from(tif.as_slice()))?;
+    Ok(out)
+}

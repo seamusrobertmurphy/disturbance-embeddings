@@ -70,7 +70,9 @@ This branch adds a second line of evidence beside the index deltas, from Google'
 
 The score has no SOP thresholds, and the layers are yearly, so it cannot be read against an August to September window. Use it to confirm or question a patch the index deltas flagged, not to flag patches itself. Layers exist for 2017 to 2025, published on [Source Cooperative](https://source.coop/tge-labs/aef) under CC-BY 4.0, so a report using them credits Google and Google DeepMind.
 
-On a 1,600 ha square near Comox, British Columbia, comparing 2018 with 2024, the terminal took 13.4 s and downloaded 168 MB, because every pixel needs all 64 numbers from both years. Each score matched one computed separately with GDAL to within 0.0000005.
+On a 1,600 ha square near Comox, British Columbia, comparing 2018 with 2024, the terminal took 13.4 s and downloaded 168 MB, because every pixel needs all 64 numbers from both years. Each score matched one computed separately with GDAL to within 0.0000005. In the browser the same square took 100 to 111 s and gave the same scores. The data server sent one browser only 2 to 3 MB/s, however many requests ran at once.
+
+On the page, the Embedding change panel under Run the check picks the two years, draws the score over the map from pale yellow at 0.05 to dark red at 0.8 and above, and downloads it as a GeoTIFF on the UTM grid.
 
 ```sh
 cargo run --release -p disturbance-cli -- embed --geojson boundary.geojson --years 2018/2024 --out results

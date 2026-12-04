@@ -1,7 +1,7 @@
 // Runs the Rust check in a background thread, so the page stays responsive.
 // The worker lives as long as the page's results, because it holds each
 // period's change values for redrawing the classes at new breaks.
-import init, { run_check, reclassify, forget_all } from "./pkg/disturbance_web.js";
+import init, { run_check, reclassify, forget_all, embedding_change } from "./pkg/disturbance_web.js";
 
 const ready = init();
 
@@ -24,6 +24,13 @@ self.onmessage = async (event) => {
       const result = reclassify(m.key, JSON.stringify(m.breaks), m.normalise);
       const { png, buffers } = images(result);
       self.postMessage({ type: "classified", id: m.id, key: m.key, json: result.json, png }, buffers);
+    } else if (m.type === "embed") {
+      const result = await embedding_change(JSON.stringify(m.aoi), m.a, m.b, m.indexBase, (message, fraction) => {
+        self.postMessage({ type: "progress", key: m.key, message, fraction });
+      });
+      const { png, buffers } = images(result);
+      const tif = result.tif;
+      self.postMessage({ type: "embedded", key: m.key, json: result.json, png, tif }, [...buffers, tif.buffer]);
     } else if (m.type === "forget") {
       forget_all();
     }

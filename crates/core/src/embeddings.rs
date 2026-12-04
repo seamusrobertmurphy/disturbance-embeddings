@@ -27,7 +27,9 @@ use std::collections::HashMap;
 use futures::stream::{self, StreamExt};
 
 use crate::cog::{self, Traffic};
-use crate::grid::TargetGrid;
+use crate::grid::{self, TargetGrid};
+use crate::run::{Aoi, Layer};
+use crate::{rasterize, render};
 
 /// Where the annual layers are published.
 pub const AEF_BASE: &str = "https://data.source.coop/tge-labs/aef/v1/annual";
@@ -127,6 +129,7 @@ pub async fn change(
     grid: &TargetGrid,
     inside: Option<&[u8]>,
     traffic: &Traffic,
+    progress: &dyn Fn(&str, f64),
 ) -> Result<ChangeResult, String> {
     for y in [year_a, year_b] {
         if y < YEARS.0 || y > YEARS.1 {
@@ -144,14 +147,18 @@ pub async fn change(
         return Err(format!("No {year_a} embedding file covers this boundary."));
     }
     let mut files = 0;
-    for fa in files_a {
+    let pairs = files_a.len();
+    for (k, fa) in files_a.into_iter().enumerate() {
         let Some(fb) = files_for(index, year_b, bbox).into_iter().find(|t| t.bbox == fa.bbox) else {
             return Err(format!("No {year_b} embedding file matches the {year_a} file {}.", fa.path));
         };
         let (url_a, url_b) = (format!("{AEF_BASE}/{}", fa.path), format!("{AEF_BASE}/{}", fb.path));
         let (cog_a, cog_b) = futures::try_join!(cog::open(client, &url_a, traffic), cog::open(client, &url_b, traffic))?;
         files += 2;
-        add_file_pair(client, &cog_a, &cog_b, grid, inside, &mut sums, &mut covered, traffic).await?;
+        let report = |band: usize| {
+            progress(&format!("Reading band {} of {BANDS} for both years", band), (k as f64 + band as f64 / BANDS as f64) / pairs as f64)
+        };
+        add_file_pair(client, &cog_a, &cog_b, grid, inside, &mut sums, &mut covered, traffic, &report).await?;
     }
 
     let mut out = vec![f32::NAN; n];
@@ -205,6 +212,7 @@ async fn add_file_pair(
     sums: &mut Sums,
     covered: &mut [bool],
     traffic: &Traffic,
+    report: &dyn Fn(usize),
 ) -> Result<(), String> {
     for c in [a, b] {
         let l = &c.levels[0];
@@ -245,8 +253,11 @@ async fn add_file_pair(
         }
     });
     let mut stream = stream::iter(jobs).buffer_unordered(CONCURRENCY);
+    let mut done = 0;
     while let Some(result) = stream.next().await {
         let (ta, tb) = result?;
+        done += 1;
+        report(done);
         for &(g, tile, at) in &pixels {
             let (Some(va), Some(vb)) = (ta.get(&tile).and_then(|t| t.get(at)), tb.get(&tile).and_then(|t| t.get(at))) else {
                 sums.missing[g] = true;
@@ -263,6 +274,50 @@ async fn add_file_pair(
         }
     }
     Ok(())
+}
+
+/// The 10 m grid in the boundary's UTM zone, and the boundary burned onto
+/// it (1 inside), or `None` for a box.
+pub fn grid_for_aoi(aoi: &Aoi) -> Result<(TargetGrid, Option<Vec<u8>>), String> {
+    let bounds = match aoi {
+        Aoi::Rectangle { bbox } => [bbox[0].min(bbox[2]), bbox[1].min(bbox[3]), bbox[0].max(bbox[2]), bbox[1].max(bbox[3])],
+        Aoi::Geojson { geometry } => rasterize::bounds_of(geometry).ok_or("The boundary holds no polygon.")?,
+    };
+    let epsg = grid::utm_epsg_for_lon_lat((bounds[0] + bounds[2]) / 2.0, (bounds[1] + bounds[3]) / 2.0);
+    let target = grid::grid_for_bounds(epsg, bounds, RESOLUTION)?;
+    let inside = match aoi {
+        Aoi::Geojson { geometry } => rasterize::rasterize_aoi(geometry, &target)?,
+        Aoi::Rectangle { .. } => None,
+    };
+    Ok((target, inside))
+}
+
+/// Scores are coloured from 0.05, clear, to `TOP` and above, dark red.
+pub const TOP: f32 = 0.8;
+
+/// Colour of one score on the map: pale yellow to orange to dark red, more
+/// opaque as it rises, so unchanged ground shows the imagery underneath.
+pub fn colour(score: f32) -> Option<[u8; 4]> {
+    if score.is_nan() || score < 0.05 {
+        return None;
+    }
+    let t = (score / TOP).clamp(0.0, 1.0);
+    let stops = [[255.0, 237.0, 160.0], [253.0, 141.0, 60.0], [189.0, 0.0, 38.0]];
+    let (a, b, f) = if t < 0.5 { (stops[0], stops[1], t * 2.0) } else { (stops[1], stops[2], t * 2.0 - 1.0) };
+    let mix = |i: usize| (a[i] + (b[i] - a[i]) * f).round() as u8;
+    Some([mix(0), mix(1), mix(2), (60.0 + 195.0 * t).round() as u8])
+}
+
+/// The change as a map image warped to longitude and latitude.
+pub fn layer(grid: &TargetGrid, change: &[f32], year_a: u16, year_b: u16) -> Result<Layer, String> {
+    let warp = render::build_warp(grid, 2048)?;
+    let rgba = render::paint_with(&warp, |i| colour(change[i]));
+    Ok(Layer {
+        key: format!("embedding-{year_a}-{year_b}"),
+        name: format!("Embedding change {year_a} to {year_b}"),
+        bounds: warp.bounds,
+        png: render::png(&rgba, warp.width, warp.height)?,
+    })
 }
 
 /// Count of scored pixels and their 50th, 90th and 99th percentiles, for a

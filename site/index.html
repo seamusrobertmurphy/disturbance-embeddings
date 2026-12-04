@@ -194,6 +194,21 @@
       <div id="error" class="error" hidden></div>
     </section>
 
+    <section>
+      <h2>Embedding change</h2>
+      <div class="muted">How far each 10 m pixel's summary of a whole year moved between two years, from Google's AlphaEarth satellite embeddings. 0 means no change; pale yellow is slight change and dark red is 0.8 or more. It has no SOP thresholds, so use it to confirm or question a flagged patch, not to flag one. Each year needs 64 numbers per pixel, so a 1,600 ha boundary downloads about 170 MB.</div>
+      <div class="row"><label for="embed-a">From</label><select id="embed-a"></select><label for="embed-b" style="min-width:0">to</label><select id="embed-b"></select></div>
+      <div class="row"><button id="embed-run" disabled>Run the embedding change</button></div>
+      <div id="embed-progress" class="muted" hidden></div>
+      <div id="embed-error" class="error" hidden></div>
+      <div id="embed-result" hidden>
+        <div id="embed-summary" class="muted"></div>
+        <div class="row" style="gap:4px"><span class="muted">0.05</span><span style="flex:1;height:10px;border-radius:3px;background:linear-gradient(90deg,rgba(255,237,160,.3),rgba(253,141,60,.6),rgb(189,0,38))"></span><span class="muted">0.8+</span></div>
+        <div class="row"><input id="embed-show" type="checkbox" checked><label for="embed-show" style="min-width:0">Show on the map</label><button id="embed-tif" style="margin-left:auto">Download GeoTIFF</button></div>
+      </div>
+      <div class="muted">Embeddings: Google and Google DeepMind, AlphaEarth Foundations annual layers 2017 to 2025, read from <a href="https://source.coop/tge-labs/aef" target="_blank" rel="noopener">Source Cooperative</a>, CC-BY 4.0.</div>
+    </section>
+
     <div id="results" hidden>
       <section>
         <h2>Results</h2>

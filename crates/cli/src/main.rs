@@ -451,31 +451,23 @@ async fn run_check(client: &reqwest::Client, host: Host, args: &Args) -> Result<
 /// The embedding change between two years, with a GeoTIFF written to
 /// `--out` if given.
 async fn run_embed(client: &reqwest::Client, args: &Args) -> Result<(), String> {
-    use disturbance_core::{embeddings, rasterize};
+    use disturbance_core::embeddings;
     let started = Instant::now();
-    let geometry: Option<serde_json::Value> = match &args.geojson {
+    let aoi = match &args.geojson {
         Some(path) => {
             let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-            Some(serde_json::from_str(&text).map_err(|e| format!("{path} is not GeoJSON: {e}"))?)
+            run::Aoi::Geojson { geometry: serde_json::from_str(&text).map_err(|e| format!("{path} is not GeoJSON: {e}"))? }
         }
-        None => None,
+        None => run::Aoi::Rectangle { bbox: square(args.lat, args.lon, args.ha) },
     };
-    let bounds = match &geometry {
-        Some(g) => rasterize::bounds_of(g).ok_or("the boundary holds no polygon")?,
-        None => square(args.lat, args.lon, args.ha),
-    };
-    let epsg = grid::utm_epsg_for_lon_lat((bounds[0] + bounds[2]) / 2.0, (bounds[1] + bounds[3]) / 2.0);
-    let target = grid::grid_for_bounds(epsg, bounds, embeddings::RESOLUTION)?;
-    let inside = match &geometry {
-        Some(g) => rasterize::rasterize_aoi(g, &target)?,
-        None => None,
-    };
+    let (target, inside) = embeddings::grid_for_aoi(&aoi)?;
+    let epsg = target.epsg;
     let index_path = format!("{}/{}.csv", args.aef_index, embeddings::zone_name(epsg));
     let index_text = std::fs::read_to_string(&index_path).map_err(|e| format!("{index_path}: {e}"))?;
     let index = embeddings::parse_index(&index_text)?;
     let traffic = Traffic::default();
     let (a, b) = args.years;
-    let result = embeddings::change(client, &index, a, b, &target, inside.as_deref(), &traffic).await?;
+    let result = embeddings::change(client, &index, a, b, &target, inside.as_deref(), &traffic, &|_, _| {}).await?;
 
     println!("AlphaEarth embeddings {a} to {b}, EPSG:{epsg} grid {} x {} px at 10 m", target.width, target.height);
     println!(

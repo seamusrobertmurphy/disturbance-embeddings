@@ -135,6 +135,7 @@ function setAoi(next, layer, label) {
   $("aoi-status").textContent = label;
   $("run").disabled = !state.aoi;
   $("corroborate").disabled = !state.aoi;
+  $("embed-run").disabled = !state.aoi;
   state.climate = null;
   if ($("season").open) showClimate();
   markStale();
@@ -1231,3 +1232,81 @@ renderPeriods();
 renderBreaksEditor();
 renderSiteData();
 renderRecord();
+
+// ------------------------------------------------------ embedding change
+// AlphaEarth annual embeddings, compared between two years in the worker.
+// One result is kept at a time; a new run replaces it.
+
+const EMBED_YEARS = [2017, 2025];
+const embed = { overlay: null, url: null, tif: null, name: "" };
+for (let y = EMBED_YEARS[0]; y <= EMBED_YEARS[1]; y++) {
+  $("embed-a").add(new Option(String(y), String(y), false, y === 2018));
+  $("embed-b").add(new Option(String(y), String(y), false, y === 2024));
+}
+
+function clearEmbed() {
+  if (embed.overlay) map.removeLayer(embed.overlay);
+  if (embed.url) URL.revokeObjectURL(embed.url);
+  Object.assign(embed, { overlay: null, url: null, tif: null, name: "" });
+  $("embed-result").hidden = true;
+}
+
+$("embed-run").onclick = async () => {
+  if (!state.aoi) return;
+  const a = Number($("embed-a").value);
+  const b = Number($("embed-b").value);
+  $("embed-error").hidden = true;
+  if (a === b) {
+    $("embed-error").textContent = "Choose two different years.";
+    $("embed-error").hidden = false;
+    return;
+  }
+  clearEmbed();
+  $("embed-run").disabled = true;
+  $("embed-progress").hidden = false;
+  const started = performance.now();
+  try {
+    const key = `embed:${Date.now()}`;
+    const reply = await ask({ type: "embed", key, aoi: state.aoi, a, b, indexBase: new URL("aef/", location.href).href }, (message) => {
+      $("embed-progress").textContent = `${message}, ${((performance.now() - started) / 1000).toFixed(0)} s`;
+    });
+    const json = JSON.parse(reply.json);
+    const [w, s, e, n] = json.layer.bounds;
+    embed.url = URL.createObjectURL(new Blob([reply.png[0]], { type: "image/png" }));
+    embed.overlay = L.imageOverlay(embed.url, [[s, w], [n, e]], { className: "pixelated", interactive: false, pane: "classes" }).addTo(map);
+    embed.tif = reply.tif;
+    embed.name = `embedding-change-${a}-${b}.tif`;
+    $("embed-show").checked = true;
+    const seconds = ((performance.now() - started) / 1000).toFixed(1);
+    const mb = (json.bytes / 1e6).toFixed(1);
+    const [p50, p90, p99] = json.percentiles.map((v) => v.toFixed(3));
+    $("embed-summary").textContent = json.pixels
+      ? `${a} to ${b}: ${json.pixels.toLocaleString()} pixels scored in ${seconds} s, ${mb} MB downloaded. Median ${p50}, 90th percentile ${p90}, 99th percentile ${p99}.`
+      : `${a} to ${b}: no pixel was scored, so the layers hold no data here.`;
+    $("embed-result").hidden = false;
+  } catch (error) {
+    if (error.message !== "Cancelled.") {
+      $("embed-error").textContent = error.message;
+      $("embed-error").hidden = false;
+    }
+  } finally {
+    $("embed-progress").hidden = true;
+    $("embed-run").disabled = !state.aoi;
+  }
+};
+
+$("embed-show").onchange = () => {
+  if (!embed.overlay) return;
+  if ($("embed-show").checked) embed.overlay.addTo(map);
+  else map.removeLayer(embed.overlay);
+};
+
+$("embed-tif").onclick = () => {
+  if (!embed.tif) return;
+  const url = URL.createObjectURL(new Blob([embed.tif], { type: "image/tiff" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = embed.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
